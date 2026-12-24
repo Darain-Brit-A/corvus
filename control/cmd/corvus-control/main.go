@@ -216,6 +216,21 @@ func adminListenAddr(raw string) (addr string, port int, err error) {
 	return addr, int(n), nil
 }
 
+// redisPortSetting reads CORVUS_REDIS_PORT, the port of the access-queue store (built-in or
+// external); empty means 6379. The gateway refuses to start with an invalid port, so an
+// invalid value stops startup here, before anything runs.
+func redisPortSetting(raw string) (int, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return 6379, nil
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("CORVUS_REDIS_PORT %q is not a port: use a number from 1 to 65535, such as 6379", raw)
+	}
+	return int(n), nil
+}
+
 // validResolver reports whether s is an IPv4 address, an IPv6 address in brackets or a
 // host name, each with an optional port.
 func validResolver(s string) bool {
@@ -590,7 +605,12 @@ func run() error {
 	// Access-queue store. Without CORVUS_REDIS_HOST the image runs its own Redis-compatible
 	// server (Valkey) on loopback, so a single container is a complete install; set
 	// CORVUS_REDIS_HOST to use an external Redis instead (shared by several gateways).
-	redisHost, redisPort := env("CORVUS_REDIS_HOST", ""), env("CORVUS_REDIS_PORT", "6379")
+	redisHost := env("CORVUS_REDIS_HOST", "")
+	redisPortNum, err := redisPortSetting(os.Getenv("CORVUS_REDIS_PORT"))
+	if err != nil {
+		return err
+	}
+	redisPort := strconv.Itoa(redisPortNum)
 	embeddedRedis := redisHost == "" && withGateway
 	// Ports Corvus listens on itself may not be taken by streams (TCP/UDP forwarding).
 	adminListen, adminPort, err := adminListenAddr(env("CORVUS_ADMIN_LISTEN", ":9443"))
@@ -599,7 +619,7 @@ func run() error {
 	}
 	paths.AdminPort = adminPort
 	if embeddedRedis {
-		paths.RedisPort, _ = strconv.Atoi(redisPort)
+		paths.RedisPort = redisPortNum
 	}
 	// The health listener may not take one of those ports; its own port is then reserved
 	// like them (the PROXY protocol ports are checked against it when they are saved).
